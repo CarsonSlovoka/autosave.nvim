@@ -1,10 +1,14 @@
+local config = require("autosave.config")
 local save = require("autosave.save")
 local format = require("autosave.format")
 
 local M = {}
 
---- 註冊延遲自動儲存與存檔前格式化事件
-function M.setup()
+--- 套用設定並註冊延遲自動儲存與存檔前格式化事件
+---@param opts? autosave.Options 使用者設定
+function M.setup(opts)
+  config.setup(opts)
+
   -- 重複 setup 時取消舊排程
   save.cancel_all()
 

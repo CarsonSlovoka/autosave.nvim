@@ -1,6 +1,6 @@
 # autosave.nvim
 
-離開 Insert mode 後等待 2.5 秒沒有文字異動才自動儲存已修改的普通檔案
+離開 Insert mode 後預設等待 2.5 秒沒有文字異動才自動儲存已修改的普通檔案
 
 寫入檔案前使用 Neovim 內建的 LSP 進行格式化
 
@@ -18,6 +18,39 @@
 require("autosave").setup()
 ```
 
+## 設定
+
+可透過 `setup()` 傳入選項以覆寫預設值
+
+```lua
+require("autosave").setup({
+  save_delay_ms = 2500,
+  format_timeout_ms = 3000,
+})
+```
+
+| 選項 | 型別 | 預設值 | 說明 |
+| --- | --- | --- | --- |
+| `save_delay_ms` | integer | 2500 | 最後一次文字異動後的自動儲存等待時間（毫秒） |
+| `format_timeout_ms` | integer | 3000 | 每次同步 LSP 格式化請求的逾時時間（毫秒） |
+
+- 所有選項皆可省略且省略時使用預設值
+- 兩個時間選項都必須為整數且不得超過 2147483647 毫秒
+- `save_delay_ms` 最小值為 0 且設為 0 時不額外等待仍透過計時器排入主事件迴圈
+- `format_timeout_ms` 最小值為 1
+- 傳入未知選項或無效數值時直接回報錯誤
+- 設定驗證失敗時保留原有設定及排程
+- 重複執行 `setup()` 時重新合併預設值與本次傳入的選項並取消原有排程
+- 手動儲存不受 `save_delay_ms` 影響但仍使用 `format_timeout_ms` 進行格式化
+
+例如將自動儲存等待時間改為 5 秒並保留其他預設設定
+
+```lua
+require("autosave").setup({
+  save_delay_ms = 5000,
+})
+```
+
 ## 專案結構
 
 ```text
@@ -26,12 +59,14 @@ autosave.nvim/
 └── lua/
     └── autosave/
         ├── init.lua
+        ├── config.lua
         ├── save.lua
         ├── format.lua
         └── log.lua
 ```
 
 - `init.lua` 負責插件進入點及 Autocmd 事件註冊
+- `config.lua` 負責預設值及使用者設定的合併與驗證
 - `save.lua` 負責儲存條件檢查及延遲儲存排程並管理各 buffer 的計時器
 - `format.lua` 負責存檔前的 LSP 格式化
 - `log.lua` 負責帶有時間戳的通知訊息
@@ -39,7 +74,7 @@ autosave.nvim/
 
 ## 自動儲存條件
 
-- 離開 Insert mode 後經過 2500 毫秒且沒有新的文字異動
+- 離開 Insert mode 後經過 `save_delay_ms` 毫秒且沒有新的文字異動
 - Buffer 有效且已載入
 - Neovim 允許寫入檔案且未設定 `nowrite`
 - 屬於一般檔案的 buffer
@@ -51,7 +86,7 @@ autosave.nvim/
 
 - 使用 `vim.defer_fn()` 啟動非阻塞的單次計時器
 - 每個 buffer 各自管理一個計時器
-- 離開 Insert mode 後開始 2500 毫秒倒數
+- 離開 Insert mode 後依照 `save_delay_ms` 開始倒數
 - 倒數期間發生 `TextChanged` 且內容版本改變時重新開始倒數
 - `TextChanged` 只重設既有排程而不獨立觸發自動儲存
 - 單純移動游標不會重設倒數
@@ -71,7 +106,7 @@ autosave.nvim/
 - Buffer 必須已命名且非唯讀並允許修改
 - 必須已有支援 `textDocument/formatting` 的 LSP client 連接至該 buffer
 - 未連接支援格式化的 LSP client 時直接儲存
-- 使用同步格式化並設定每次 LSP 格式化請求的逾時時間為 3000 毫秒
+- 使用同步格式化並依照 `format_timeout_ms` 設定每次 LSP 格式化請求的逾時時間
 - 有多個支援格式化的 LSP client 時使用 Neovim 的預設處理方式
 - 不負責安裝或啟動 LSP server
 
@@ -98,6 +133,17 @@ autosave.nvim/
 - Lua 例外與寫入錯誤由 Neovim 直接回報而不強制繼續儲存
 
 ## 驗證方式
+
+下列既有功能驗證以預設的 2500 毫秒儲存等待時間為基準
+
+### 自訂設定
+
+1. 使用 `require("autosave").setup({ save_delay_ms = 5000 })` 啟用插件
+2. 修改檔案並離開 Insert mode 後確認等待 5 秒才自動儲存
+3. 使用 `require("autosave").setup({ format_timeout_ms = 5000 })` 更新設定
+4. 執行 `:lua print(vim.inspect(require("autosave.config").get()))` 確認格式化逾時為 5000 毫秒且儲存等待時間恢復為 2500 毫秒
+5. 傳入 `save_delay_ms = -1` 或未知選項確認 Neovim 回報設定錯誤
+6. 使用 `require("autosave").setup()` 恢復所有預設值
 
 ### 基本自動儲存
 
@@ -156,7 +202,8 @@ autosave.nvim/
 
 ## 目前範圍
 
-- 自動儲存僅由 InsertLeave 事件啟動並在 2.5 秒沒有文字異動後執行
+- 自動儲存僅由 InsertLeave 事件啟動並在指定的等待時間內沒有文字異動後執行
 - 格式化僅使用 Neovim 內建的 LSP 功能
 - 不包含外部格式化工具或其他獨立觸發自動儲存的事件
-- 不包含自訂設定或 Mark 保護功能
+- 提供自動儲存等待時間及 LSP 格式化逾時時間設定
+- 不包含 Mark 保護功能

@@ -1,3 +1,4 @@
+local config = require("autosave.config")
 local log = require("autosave.log")
 
 local M = {}
@@ -31,7 +32,7 @@ function M.format(buf)
   vim.lsp.buf.format({
     bufnr = buf,
     async = false,
-    timeout_ms = 3000,
+    timeout_ms = config.get().format_timeout_ms,
   })
   log.notify(string.format("[%s] format done", clients[1].name), vim.log.levels.INFO)
 end

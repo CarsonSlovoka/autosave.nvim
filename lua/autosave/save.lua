@@ -1,8 +1,7 @@
+local config = require("autosave.config")
 local log = require("autosave.log")
 
 local M = {}
-
-local SAVE_DELAY_MS = 2500
 
 ---@class autosave.PendingSave
 ---@field timer uv.uv_timer_t 延遲儲存計時器
@@ -101,7 +100,7 @@ function M.schedule(buf)
     end
 
     save(buf)
-  end, SAVE_DELAY_MS)
+  end, config.get().save_delay_ms)
 
   pending[buf] = { timer = timer, changedtick = changedtick }
 end
