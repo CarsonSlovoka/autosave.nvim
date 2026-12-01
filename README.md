@@ -18,6 +18,25 @@
 require("autosave").setup()
 ```
 
+## 專案結構
+
+```text
+autosave.nvim/
+├── README.md
+└── lua/
+    └── autosave/
+        ├── init.lua
+        ├── save.lua
+        ├── format.lua
+        └── log.lua
+```
+
+- `init.lua` 負責插件進入點及 Autocmd 事件註冊
+- `save.lua` 負責儲存條件檢查及延遲儲存排程並管理各 buffer 的計時器
+- `format.lua` 負責存檔前的 LSP 格式化
+- `log.lua` 負責帶有時間戳的通知訊息
+- 儲存與格式化透過 BufWritePre 事件銜接而不直接相依
+
 ## 自動儲存條件
 
 - 離開 Insert mode 後經過 2500 毫秒且沒有新的文字異動
