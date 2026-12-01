@@ -32,6 +32,7 @@ require("autosave").setup({
   autoformat_enabled = true,
   save_delay_ms = 2500,
   format_timeout_ms = 3000,
+  formatters = {},
   formatters_by_ft = {},
   lsp_fallback = true,
 })
@@ -43,6 +44,7 @@ require("autosave").setup({
 | `autoformat_enabled` | boolean | true | 是否啟用存檔前格式化 |
 | `save_delay_ms` | integer | 2500 | 最後一次文字異動後的自動儲存等待時間（毫秒） |
 | `format_timeout_ms` | integer | 3000 | 每次同步 LSP 請求或外部程序的逾時時間（毫秒） |
+| `formatters` | table<string, autosave.FormatterDefinition> | `{}` | 自訂或覆寫外部 Formatter 定義 |
 | `formatters_by_ft` | table<string, string[]> | `{}` | 依 filetype 指定外部 Formatter |
 | `lsp_fallback` | boolean | true | 未指定外部 Formatter 時是否使用 LSP |
 
@@ -52,7 +54,9 @@ require("autosave").setup({
 - `save_delay_ms` 最小值為 0 且設為 0 時不額外等待仍透過計時器排入主事件迴圈
 - `format_timeout_ms` 最小值為 1
 - `formatters_by_ft` 的索引必須為非空的 filetype 字串且值必須為 Formatter 名稱清單
-- 每個 filetype 可指定一個或多個內建 Formatter 並依清單順序串接執行
+- 每個 filetype 可指定一個或多個內建或自訂 Formatter 並依清單順序串接執行
+- `formatters` 中的每個定義須包含非空的 `command` 及字串清單或函數形式的 `args`
+- 自訂 Formatter 定義優先於同名內建定義且僅在 `formatters_by_ft` 指定時執行
 - 未指定外部 Formatter 或指定空清單時依 `lsp_fallback` 決定是否執行 LSP
 - 傳入未知選項或無效數值時直接回報錯誤
 - 設定驗證失敗時保留原有設定及排程
@@ -215,7 +219,7 @@ autosave.nvim/
 
 ## 外部 Formatter
 
-目前內建 jq 與 isort 及 black 且預設不啟用任何外部 Formatter
+目前內建 jq 與 isort 及 black 與 xmlstarlet 且預設不啟用任何外部 Formatter
 
 請自行安裝所需的外部工具並確認 Neovim 可以從 PATH 找到執行檔
 
@@ -223,23 +227,25 @@ autosave.nvim/
 :echo executable('jq')
 :echo executable('isort')
 :echo executable('black')
+:echo executable('xmlstarlet')
 :set filetype?
 ```
 
-使用以下設定讓 Python 檔案依序使用 isort 與 black 並讓 JSON 檔案使用 jq
+使用以下設定讓 Python 檔案依序使用 isort 與 black 並讓 JSON 檔案使用 jq 及 XML 檔案使用 xmlstarlet
 
 ```lua
 require("autosave").setup({
   formatters_by_ft = {
     python = { "isort", "black" },
     json = { "jq" },
+    xml = { "xmlstarlet" },
   },
   lsp_fallback = true,
   format_timeout_ms = 3000,
 })
 ```
 
-- `python` 與 `json` 是 Neovim 的 filetype 而不是副檔名
+- `python` 與 `json` 及 `xml` 是 Neovim 的 filetype 而不是副檔名
 - jq 使用 `jq --monochrome-output --indent 2 .` 並以 stdin 接收目前 Buffer 內容及 stdout 輸出格式化結果
 - 不經過 shell 執行且不直接寫入原始檔案
 - 指定外部 Formatter 時不再執行 LSP 即使外部工具失敗也不改用 LSP
@@ -256,7 +262,7 @@ require("autosave").setup({
 - 不處理 binary 或含 NUL 的 Buffer 內容
 - jq 會解析並重新輸出 JSON 而非單純調整空白且可能改變重複鍵或數字的表示與精度
 - jq 會接受多個 JSON 值形成的輸入串流且不保證輸入是單一 JSON 文件
-- 目前內建 jq 的縮排為兩個空格且尚未提供工具參數設定
+- 內建 jq 的預設縮排為兩個空格且可透過自訂定義覆寫
 
 ### Python Formatter 串接
 
@@ -273,8 +279,90 @@ require("autosave").setup({
 - 可單獨指定 `isort` 或 `black` 或依需求指定清單順序
 - 建議使用 `python = { "isort", "black" }` 先整理 import 再格式化程式碼
 - 若專案使用不同縮排或行長等規則請在工具各自支援的專案設定檔中設定
-- 尚未提供自訂執行檔或命令列參數的設定介面
+- 可透過自訂 Formatter 定義指定其他執行檔或命令列參數
 - isort 可能重新排序或依專案設定新增與移除 import 並非僅修改空白
+
+### XML 格式化
+
+內建 xmlstarlet 使用下列命令並以 stdin 接收內容及 stdout 回傳結果
+
+```sh
+xmlstarlet fo --indent-spaces 2 --encode UTF-8 -
+```
+
+- 預設以兩個空格縮排並輸出 UTF-8
+- 只處理 `fileencoding` 為空或 UTF-8 且 XML 宣告未指定其他編碼的 Buffer
+- 遇到其他編碼時顯示警告並保留原始內容繼續儲存
+- xmlstarlet 會解析並重新輸出 XML 且可能新增 XML 宣告或改變空白與實體表示等內容
+- XML 混合內容與有意義的空白應先以測試檔案確認結果再啟用
+- 不啟用網路存取或錯誤復原選項
+
+### 自訂 Formatter
+
+透過 `formatters` 定義工具並使用 `formatters_by_ft` 指定哪些 filetype 要執行該工具
+
+例如新增四個空格縮排的 jq 並覆寫內建 xmlstarlet 的縮排設定
+
+```lua
+require("autosave").setup({
+  formatters_by_ft = {
+    python = { "isort", "black" },
+    json = { "my_jq" },
+    xml = { "xmlstarlet" },
+  },
+  formatters = {
+    my_jq = {
+      command = "jq",
+      args = { "--monochrome-output", "--indent", "4", "." },
+    },
+    xmlstarlet = {
+      command = "xmlstarlet",
+      args = { "fo", "--indent-spaces", "4", "--encode", "UTF-8", "-" },
+    },
+  },
+})
+```
+
+自訂定義可以使用新的名稱或完整覆寫同名內建工具且不會修改其他內建定義
+
+| 欄位 | 型別 | 說明 |
+| --- | --- | --- |
+| `command` | string | 執行檔名稱或完整路徑 |
+| `args` | string[] 或 fun(filename: string): string[] | 固定參數或依檔案路徑產生參數的函數 |
+
+沒有命令列參數時使用 `args = {}`
+
+若需要將目前檔案路徑傳給工具可使用函數形式的 `args`
+
+```lua
+require("autosave").setup({
+  formatters_by_ft = {
+    python = { "isort", "my_black" },
+  },
+  formatters = {
+    my_black = {
+      command = "black",
+      ---@param filename string 原始 Buffer 的完整路徑
+      ---@return string[] args 命令列參數
+      args = function(filename)
+        return { "--quiet", "--line-length", "100", "--stdin-filename", filename, "-" }
+      end,
+    },
+  },
+})
+```
+
+- 定義與固定參數於 `setup()` 時驗證且未知欄位或未知工具名稱會回報錯誤
+- 動態參數在格式化前產生並驗證且所有工具的參數準備完成後才開始執行
+- 回呼應僅產生參數而不修改 Buffer 或檔案
+- 動態參數回呼拋出例外或回傳無效清單時警告並繼續儲存
+- `command` 只包含執行檔名稱或路徑而不包含參數或 shell 指令
+- 每個參數以獨立字串傳入且不經過 shell 展開
+- 自訂工具必須以 stdin 接收 UTF-8 文字並以 stdout 回傳完整的 UTF-8 格式化結果且不直接修改磁碟檔案
+- 自訂工具負責自身的輸入編碼及內容限制且覆寫內建 xmlstarlet 時不再套用其專用編碼檢查
+- 自訂工具可與內建工具混合串接且所有工具成功後才套用最終 TextEdit
+- 重複執行 `setup()` 時未指定的自訂定義會清除
+- 尚未提供直接回傳格式化文字的 Lua Formatter Backend 或自行安裝工具的功能
 
 ### 文字差異更新
 
@@ -307,7 +395,7 @@ require("autosave").setup({
 
 - 優先檢查 buffer 狀態及自動儲存條件
 - 不使用 `pcall` 捕捉整個儲存或格式化流程
-- 僅對 `vim.system()` 的程序啟動呼叫使用 `pcall` 以處理事前檢查無法排除的啟動例外
+- 僅對 `vim.system()` 的程序啟動呼叫及使用者自訂的動態參數回呼使用 `pcall` 以隔離無法事先排除的例外
 - 透過 `vim.fn.executable()` 檢查外部工具是否可執行並依程序結束狀態與標準輸出判斷結果
 - 外部 Formatter 的預期失敗與啟動例外只顯示警告且不套用格式化結果
 - LSP 請求失敗或逾時由 Neovim 內建的 LSP 功能處理
@@ -461,11 +549,39 @@ result = {"x": 1, "y": 2}
 9. 使用 `:AutoFormatDisable` 確認兩個外部工具皆不會執行
 10. 確認 jq 與未指定外部工具的 LSP 格式化功能仍可正常運作
 
+### XML 與自訂 Formatter 驗證
+
+1. 確認 `:echo executable('xmlstarlet')` 回傳 1 且設定 `xml = { "xmlstarlet" }`
+2. 開啟 UTF-8 的 `autosave-test.xml` 並輸入下列內容後執行 `:w`
+
+```xml
+<root><item>測試</item><item id="2"/></root>
+```
+
+預期內容如下
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <item>測試</item>
+  <item id="2"/>
+</root>
+```
+
+3. 輸入不合法的 XML 並確認警告與原始內容仍被寫入
+4. 使用非 UTF-8 XML 宣告測試內建編碼限制並確認不會套用格式化結果
+5. 依照自訂 Formatter 範例將 jq 縮排設為四個空格並確認 JSON 的排版結果
+6. 將自訂工具與內建工具混合串接並確認依照設定順序執行
+7. 使用 `args = function() error("test") end` 測試動態參數回呼失敗時仍可儲存
+8. 傳入無效的 Formatter 定義或未知工具名稱並確認設定驗證失敗且原有設定仍有效
+9. 確認原有自動儲存及 LSP 格式化與功能開關維持正常
+
 ## 目前範圍
 
 - 自動儲存僅由 InsertLeave 事件啟動並在指定的等待時間內沒有文字異動後執行
-- 格式化支援 Neovim 內建 LSP 與外部 Formatter jq 及 isort 與 black 的多工具串接
-- 尚未支援 xmlstarlet 或自訂 Formatter 及 conform.nvim
+- 格式化支援 Neovim 內建 LSP 與外部 Formatter jq 及 isort 與 black 及 xmlstarlet 的多工具串接
+- 支援自訂外部執行檔及固定或動態命令列參數
+- 尚未支援 conform.nvim
 - 不包含其他獨立觸發自動儲存的事件
 - 提供自動儲存等待時間及格式化逾時時間設定
 - 提供兩個獨立全域開關及對應指令與公開 Lua API

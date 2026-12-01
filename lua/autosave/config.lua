@@ -7,6 +7,7 @@ local M = {}
 ---@field autoformat_enabled? boolean 是否啟用存檔前格式化
 ---@field save_delay_ms? integer 自動儲存等待時間（毫秒）
 ---@field format_timeout_ms? integer 每次格式化請求或外部程序逾時時間（毫秒）
+---@field formatters? table<string, autosave.FormatterDefinition> 自訂或覆寫的外部 Formatter 定義
 ---@field formatters_by_ft? table<string, string[]> 依 filetype 指定依序執行的外部 Formatter
 ---@field lsp_fallback? boolean 未指定外部 Formatter 時是否使用 LSP
 
@@ -15,6 +16,7 @@ local M = {}
 ---@field autoformat_enabled boolean 是否啟用存檔前格式化
 ---@field save_delay_ms integer 自動儲存等待時間（毫秒）
 ---@field format_timeout_ms integer 每次格式化請求或外部程序逾時時間（毫秒）
+---@field formatters table<string, autosave.FormatterDefinition> 自訂或覆寫的外部 Formatter 定義
 ---@field formatters_by_ft table<string, string[]> 依 filetype 指定依序執行的外部 Formatter
 ---@field lsp_fallback boolean 未指定外部 Formatter 時是否使用 LSP
 
@@ -24,6 +26,7 @@ local defaults = {
   autoformat_enabled = true,
   save_delay_ms = 2500,
   format_timeout_ms = 3000,
+  formatters = {},
   formatters_by_ft = {},
   lsp_fallback = true,
 }
@@ -49,9 +52,30 @@ local function validate_boolean(name, value)
   assert(type(value) == "boolean", string.format("autosave: %s must be a boolean", name))
 end
 
+--- 驗證自訂 Formatter 定義及固定命令列參數
+---@param custom table<string, autosave.FormatterDefinition> 自訂 Formatter 定義
+local function validate_definitions(custom)
+  assert(type(custom) == "table", "autosave.setup: formatters must be a table")
+
+  for name, definition in pairs(custom) do
+    assert(type(name) == "string" and name:find("%S") and not name:find("\0", 1, true),
+      "autosave.setup: formatter name must be a non-empty string")
+    local prefix = "autosave.setup: formatter " .. name .. ": "
+    assert(type(definition) == "table", prefix .. "definition must be a table")
+    for key in pairs(definition) do
+      assert(key == "command" or key == "args", prefix .. "unknown field " .. tostring(key))
+    end
+    assert(type(definition.command) == "string" and definition.command:find("%S")
+      and not definition.command:find("\0", 1, true), prefix .. "command must be a non-empty string without NUL")
+    assert(type(definition.args) == "function" or definitions.valid_args(definition.args),
+      prefix .. "args must be a string list without NUL or a function")
+  end
+end
+
 --- 驗證 filetype 與外部 Formatter 的對應設定
 ---@param value table<string, string[]> 使用者指定的外部 Formatter
-local function validate_formatters(value)
+---@param custom table<string, autosave.FormatterDefinition> 自訂 Formatter 定義
+local function validate_formatters(value, custom)
   assert(type(value) == "table", "autosave.setup: formatters_by_ft must be a table")
 
   for ft, names in pairs(value) do
@@ -60,7 +84,7 @@ local function validate_formatters(value)
 
     for _, name in ipairs(names) do
       assert(
-        type(name) == "string" and definitions.get(name) ~= nil,
+        type(name) == "string" and definitions.get(name, custom) ~= nil,
         "autosave.setup: unknown formatter " .. tostring(name)
       )
     end
@@ -89,7 +113,9 @@ function M.setup(opts)
   validate_ms("format_timeout_ms", resolved.format_timeout_ms, 1)
 
   validate_boolean("lsp_fallback", resolved.lsp_fallback)
-  validate_formatters(resolved.formatters_by_ft)
+  validate_definitions(resolved.formatters)
+  validate_formatters(resolved.formatters_by_ft, resolved.formatters)
+  resolved.formatters = vim.deepcopy(resolved.formatters)
   resolved.formatters_by_ft = vim.deepcopy(resolved.formatters_by_ft)
 
   current = resolved
