@@ -1,6 +1,48 @@
 local M = {}
 
+---@param msg string
+---@param level vim.log.levels
+local function log(msg, level)
+  vim.notify(string.format("%s %s", os.date("%Y-%m-%d %H:%M:%S"), msg), level)
+end
+
+local function format(buf)
+  if not vim.api.nvim_buf_is_loaded(buf) then
+    return
+  end
+
+  local opt = vim.bo[buf]
+
+  if opt.buftype ~= "" or opt.readonly or not opt.modifiable then
+    return
+  end
+
+  if vim.api.nvim_buf_get_name(buf) == "" then
+    return
+  end
+
+  local clients = vim.lsp.get_clients({
+    bufnr = buf,
+    method = "textDocument/formatting",
+  })
+
+  if #clients == 0 then
+    return
+  end
+
+  vim.lsp.buf.format({
+    bufnr = buf,
+    async = false,
+    timeout_ms = 3000,
+  })
+  log(string.format("[%s] format done", clients[1].name), vim.log.levels.INFO)
+end
+
 local function save(buf)
+  if not vim.api.nvim_buf_is_loaded(buf) or not vim.o.write then
+    return
+  end
+
   local opt = vim.bo[buf]
 
   if opt.buftype ~= "" or not opt.modified or opt.readonly or not opt.modifiable then
@@ -11,21 +53,26 @@ local function save(buf)
     return
   end
 
-  local ok, err = pcall(vim.api.nvim_buf_call, buf, function()
-    vim.cmd("silent update")
-    print("silent update done")
+  vim.api.nvim_buf_call(buf, function()
+    -- vim.cmd("silent update") -- ⚠️ 如果使用silent, 在事件結束前，其它的子事件的print也會都看不到，即用了: nested 中的內容用print也會看不到
+    vim.cmd("update") -- for debug
+    log("silent update done", vim.log.levels.INFO)
   end)
-
-  if not ok then
-    vim.notify(tostring(err), vim.log.levels.ERROR)
-  end
 end
 
 function M.setup()
   local group = vim.api.nvim_create_augroup("AutoSave", { clear = true })
 
+  vim.api.nvim_create_autocmd("BufWritePre", {
+    group = group,
+    callback = function(args)
+      format(args.buf)
+    end,
+  })
+
   vim.api.nvim_create_autocmd("InsertLeave", {
     group = group,
+    nested = true, -- 💡 這樣也才會觸發其它的autocmd, 例如: BufWritePre
     callback = function(args)
       save(args.buf)
     end,
