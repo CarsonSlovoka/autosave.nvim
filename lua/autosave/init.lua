@@ -1,11 +1,14 @@
 local M = {}
 
----@param msg string
----@param level vim.log.levels
+--- 顯示包含時間戳的通知訊息
+---@param msg string 通知內容
+---@param level vim.log.levels 通知等級
 local function log(msg, level)
   vim.notify(string.format("%s %s", os.date("%Y-%m-%d %H:%M:%S"), msg), level)
 end
 
+--- 使用已連接的 LSP client 同步格式化符合條件的 buffer
+---@param buf integer Buffer 編號
 local function format(buf)
   if not vim.api.nvim_buf_is_loaded(buf) then
     return
@@ -38,6 +41,8 @@ local function format(buf)
   log(string.format("[%s] format done", clients[1].name), vim.log.levels.INFO)
 end
 
+--- 自動儲存符合條件且已修改的 buffer
+---@param buf integer Buffer 編號
 local function save(buf)
   if not vim.api.nvim_buf_is_loaded(buf) or not vim.o.write then
     return
@@ -60,11 +65,13 @@ local function save(buf)
   end)
 end
 
+--- 註冊自動儲存與存檔前格式化事件
 function M.setup()
   local group = vim.api.nvim_create_augroup("AutoSave", { clear = true })
 
   vim.api.nvim_create_autocmd("BufWritePre", {
     group = group,
+    ---@param args {buf: integer} Autocmd 事件參數
     callback = function(args)
       format(args.buf)
     end,
@@ -73,6 +80,7 @@ function M.setup()
   vim.api.nvim_create_autocmd("InsertLeave", {
     group = group,
     nested = true, -- 💡 這樣也才會觸發其它的autocmd, 例如: BufWritePre
+    ---@param args {buf: integer} Autocmd 事件參數
     callback = function(args)
       save(args.buf)
     end,

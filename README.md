@@ -6,7 +6,9 @@
 
 ## 安裝
 
-需要 Neovim 0.12+
+需要 Neovim 0.12 或更新版本
+
+不考慮 Neovim 0.12 以前的版本相容性
 
 將專案目錄加入 Neovim 的 runtimepath
 
@@ -34,9 +36,24 @@ require("autosave").setup()
 - Buffer 必須已命名且非唯讀並允許修改
 - 必須已有支援 `textDocument/formatting` 的 LSP client 連接至該 buffer
 - 未連接支援格式化的 LSP client 時直接儲存
-- 使用同步格式化並設定每次 LSP 格式化請求的逾時時間為 1000 毫秒
+- 使用同步格式化並設定每次 LSP 格式化請求的逾時時間為 3000 毫秒
 - 有多個支援格式化的 LSP client 時使用 Neovim 的預設處理方式
 - 不負責安裝或啟動 LSP server
+
+## 通知訊息
+
+- 使用 `vim.notify()` 顯示帶有時間戳的通知
+- LSP 格式化函數返回後顯示 `format done` 訊息及第一個符合條件的 LSP client 名稱
+- 自動儲存目前使用 `update` 而非 `silent update` 以便除錯
+- 自動儲存指令返回後顯示 `silent update done` 訊息
+- `format done` 僅表示格式化函數已返回而不保證 LSP 請求成功
+
+## 開發規範
+
+- 以 Neovim 0.12 或更新版本的 API 為基礎
+- 函數使用 LuaDoc 說明用途及參數型別
+- 有回傳值的函數使用 `@return` 說明回傳型別及用途
+- 優先事前檢查並避免不必要的 `pcall`
 
 ## 錯誤處理
 
