@@ -6,7 +6,7 @@ local M = {}
 --- 使用已連接的 LSP client 同步格式化符合條件的 buffer
 ---@param buf integer Buffer 編號
 function M.format(buf)
-  if not vim.api.nvim_buf_is_loaded(buf) then
+  if not config.get().autoformat_enabled or not vim.api.nvim_buf_is_loaded(buf) then
     return
   end
 

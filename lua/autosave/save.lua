@@ -14,7 +14,7 @@ local pending = {}
 ---@param buf integer Buffer 編號
 ---@return boolean eligible 是否符合自動儲存條件
 local function can_save(buf)
-  if not vim.api.nvim_buf_is_loaded(buf) or not vim.o.write then
+  if not config.get().autosave_enabled or not vim.api.nvim_buf_is_loaded(buf) or not vim.o.write then
     return false
   end
 

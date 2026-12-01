@@ -1,8 +1,8 @@
 # autosave.nvim
 
-離開 Insert mode 後預設等待 2.5 秒沒有文字異動才自動儲存已修改的普通檔案
+啟用自動儲存時離開 Insert mode 後預設等待 2.5 秒沒有文字異動才自動儲存已修改的普通檔案
 
-寫入檔案前使用 Neovim 內建的 LSP 進行格式化
+啟用自動格式化時於寫入檔案前使用 Neovim 內建的 LSP 進行格式化
 
 ## 安裝
 
@@ -24,6 +24,8 @@ require("autosave").setup()
 
 ```lua
 require("autosave").setup({
+  autosave_enabled = true,
+  autoformat_enabled = true,
   save_delay_ms = 2500,
   format_timeout_ms = 3000,
 })
@@ -31,17 +33,20 @@ require("autosave").setup({
 
 | 選項 | 型別 | 預設值 | 說明 |
 | --- | --- | --- | --- |
+| `autosave_enabled` | boolean | true | 是否啟用自動儲存 |
+| `autoformat_enabled` | boolean | true | 是否啟用存檔前格式化 |
 | `save_delay_ms` | integer | 2500 | 最後一次文字異動後的自動儲存等待時間（毫秒） |
 | `format_timeout_ms` | integer | 3000 | 每次同步 LSP 格式化請求的逾時時間（毫秒） |
 
 - 所有選項皆可省略且省略時使用預設值
+- 兩個開關選項都必須為布林值
 - 兩個時間選項都必須為整數且不得超過 2147483647 毫秒
 - `save_delay_ms` 最小值為 0 且設為 0 時不額外等待仍透過計時器排入主事件迴圈
 - `format_timeout_ms` 最小值為 1
 - 傳入未知選項或無效數值時直接回報錯誤
 - 設定驗證失敗時保留原有設定及排程
 - 重複執行 `setup()` 時重新合併預設值與本次傳入的選項並取消原有排程
-- 手動儲存不受 `save_delay_ms` 影響但仍使用 `format_timeout_ms` 進行格式化
+- 手動儲存不受 `save_delay_ms` 影響且啟用自動格式化時使用 `format_timeout_ms` 進行格式化
 
 例如將自動儲存等待時間改為 5 秒並保留其他預設設定
 
@@ -50,6 +55,80 @@ require("autosave").setup({
   save_delay_ms = 5000,
 })
 ```
+
+## 指令與公開 API
+
+自動儲存與自動格式化各自擁有獨立的全域開關
+
+在執行 `setup()` 後即可透過下列指令或 Lua API 在執行期間切換功能
+
+### Neovim 指令
+
+| 指令 | 說明 |
+| --- | --- |
+| `:AutoSaveEnable` | 啟用自動儲存 |
+| `:AutoSaveDisable` | 停用自動儲存並取消所有等待中的排程 |
+| `:AutoSaveToggle` | 切換自動儲存 |
+| `:AutoFormatEnable` | 啟用存檔前格式化 |
+| `:AutoFormatDisable` | 停用存檔前格式化 |
+| `:AutoFormatToggle` | 切換存檔前格式化 |
+
+執行指令後會透過既有的通知模組顯示切換後的狀態
+
+### Lua API
+
+外部插件或使用者設定應透過 `require("autosave")` 取得公開 API
+
+```lua
+local autosave = require("autosave")
+
+autosave.set_autosave(false)
+autosave.set_autoformat(true)
+
+autosave.toggle_autosave()
+autosave.toggle_autoformat()
+
+print(autosave.is_autosave_enabled())
+print(autosave.is_autoformat_enabled())
+```
+
+| API | 回傳值 | 說明 |
+| --- | --- | --- |
+| `set_autosave(enabled)` | boolean | 設定自動儲存開關並回傳新狀態 |
+| `set_autoformat(enabled)` | boolean | 設定自動格式化開關並回傳新狀態 |
+| `toggle_autosave()` | boolean | 切換自動儲存並回傳新狀態 |
+| `toggle_autoformat()` | boolean | 切換自動格式化並回傳新狀態 |
+| `is_autosave_enabled()` | boolean | 查詢自動儲存是否啟用 |
+| `is_autoformat_enabled()` | boolean | 查詢自動格式化是否啟用 |
+
+設定開關時必須傳入布林值且無效參數不會變更既有狀態
+
+Lua API 本身不會另外顯示開關通知
+
+可透過下列指令設定快捷鍵
+
+```lua
+vim.keymap.set("n", "<leader>as", "<cmd>AutoSaveToggle<CR>", {
+  desc = "切換自動儲存",
+})
+
+vim.keymap.set("n", "<leader>af", "<cmd>AutoFormatToggle<CR>", {
+  desc = "切換自動格式化",
+})
+```
+
+### 開關行為
+
+- 開關適用於目前 Neovim 執行個體的所有 buffer
+- 停用自動儲存立即取消所有等待中的排程且不會放棄尚未儲存的修改
+- 重新啟用自動儲存不會立即儲存或恢復舊排程而是等待下一次符合條件的 InsertLeave 事件
+- 停用自動格式化不會取消自動儲存排程
+- 自動儲存與手動儲存都依照 BufWritePre 執行時的格式化開關決定是否進行 LSP 格式化
+- 手動執行 `:w` 不受自動儲存開關影響
+- 開關不會中斷已經開始的寫入或 LSP 請求
+- 開關變更僅在目前 Neovim 執行期間生效且不會寫回設定檔
+- 重新執行 `setup()` 會依照本次設定與預設值重設開關
+- 開關只影響本插件而不會停用其他插件註冊的存檔或格式化事件
 
 ## 專案結構
 
@@ -60,13 +139,15 @@ autosave.nvim/
     └── autosave/
         ├── init.lua
         ├── config.lua
+        ├── commands.lua
         ├── save.lua
         ├── format.lua
         └── log.lua
 ```
 
-- `init.lua` 負責插件進入點及 Autocmd 事件註冊
-- `config.lua` 負責預設值及使用者設定的合併與驗證
+- `init.lua` 負責插件進入點及公開 API 與 Autocmd 事件註冊
+- `config.lua` 負責預設值及使用者設定的合併與驗證以及開關狀態
+- `commands.lua` 負責註冊切換功能的指令並呼叫公開 API
 - `save.lua` 負責儲存條件檢查及延遲儲存排程並管理各 buffer 的計時器
 - `format.lua` 負責存檔前的 LSP 格式化
 - `log.lua` 負責帶有時間戳的通知訊息
@@ -74,6 +155,7 @@ autosave.nvim/
 
 ## 自動儲存條件
 
+- 已啟用自動儲存
 - 離開 Insert mode 後經過 `save_delay_ms` 毫秒且沒有新的文字異動
 - Buffer 有效且已載入
 - Neovim 允許寫入檔案且未設定 `nowrite`
@@ -101,7 +183,7 @@ autosave.nvim/
 ## LSP 格式化
 
 - 使用 BufWritePre 事件在寫入檔案前執行格式化
-- 自動儲存與手動執行 `:w` 時皆會格式化符合條件的 buffer
+- 啟用自動格式化時自動儲存與手動執行 `:w` 皆會格式化符合條件的 buffer
 - 僅格式化有效且已載入的一般檔案 buffer
 - Buffer 必須已命名且非唯讀並允許修改
 - 必須已有支援 `textDocument/formatting` 的 LSP client 連接至該 buffer
@@ -144,6 +226,20 @@ autosave.nvim/
 4. 執行 `:lua print(vim.inspect(require("autosave.config").get()))` 確認格式化逾時為 5000 毫秒且儲存等待時間恢復為 2500 毫秒
 5. 傳入 `save_delay_ms = -1` 或未知選項確認 Neovim 回報設定錯誤
 6. 使用 `require("autosave").setup()` 恢復所有預設值
+
+### 功能開關
+
+1. 使用 `:AutoSaveDisable` 停用自動儲存並修改檔案
+2. 離開 Insert mode 後等待超過自動儲存時間並確認檔案仍未儲存
+3. 執行 `:w` 確認手動儲存正常且啟用自動格式化時仍會執行 LSP 格式化
+4. 使用 `:AutoSaveEnable` 啟用自動儲存並修改檔案後離開 Insert mode
+5. 在倒數期間執行 `:AutoSaveToggle` 並確認排程取消且修改未遺失
+6. 再次執行 `:AutoSaveToggle` 並確認不會恢復舊排程
+7. 使用 `:AutoFormatDisable` 停用自動格式化並確認自動與手動儲存仍能正常寫入檔案
+8. 使用 `:AutoFormatToggle` 啟用自動格式化並確認下一次儲存會重新執行 LSP 格式化
+9. 執行 `:lua print(require("autosave").is_autosave_enabled())` 查詢自動儲存狀態
+10. 執行 `:lua print(require("autosave").is_autoformat_enabled())` 查詢自動格式化狀態
+11. 使用 `require("autosave").setup()` 恢復所有預設值
 
 ### 基本自動儲存
 
@@ -206,4 +302,5 @@ autosave.nvim/
 - 格式化僅使用 Neovim 內建的 LSP 功能
 - 不包含外部格式化工具或其他獨立觸發自動儲存的事件
 - 提供自動儲存等待時間及 LSP 格式化逾時時間設定
+- 提供兩個獨立全域開關及對應指令與公開 Lua API
 - 不包含 Mark 保護功能
