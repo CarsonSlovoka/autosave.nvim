@@ -7,7 +7,7 @@ local M = {}
 ---@field autoformat_enabled? boolean 是否啟用存檔前格式化
 ---@field save_delay_ms? integer 自動儲存等待時間（毫秒）
 ---@field format_timeout_ms? integer 每次格式化請求或外部程序逾時時間（毫秒）
----@field formatters_by_ft? table<string, string[]> 依 filetype 指定外部 Formatter
+---@field formatters_by_ft? table<string, string[]> 依 filetype 指定依序執行的外部 Formatter
 ---@field lsp_fallback? boolean 未指定外部 Formatter 時是否使用 LSP
 
 ---@class autosave.Config
@@ -15,7 +15,7 @@ local M = {}
 ---@field autoformat_enabled boolean 是否啟用存檔前格式化
 ---@field save_delay_ms integer 自動儲存等待時間（毫秒）
 ---@field format_timeout_ms integer 每次格式化請求或外部程序逾時時間（毫秒）
----@field formatters_by_ft table<string, string[]> 依 filetype 指定外部 Formatter
+---@field formatters_by_ft table<string, string[]> 依 filetype 指定依序執行的外部 Formatter
 ---@field lsp_fallback boolean 未指定外部 Formatter 時是否使用 LSP
 
 ---@type autosave.Config
@@ -57,7 +57,6 @@ local function validate_formatters(value)
   for ft, names in pairs(value) do
     assert(type(ft) == "string" and ft ~= "", "autosave.setup: filetype must be a non-empty string")
     assert(type(names) == "table" and vim.islist(names), "autosave.setup: formatter list must be a list: " .. ft)
-    assert(#names <= 1, "autosave.setup: only one external formatter per filetype is supported: " .. ft)
 
     for _, name in ipairs(names) do
       assert(

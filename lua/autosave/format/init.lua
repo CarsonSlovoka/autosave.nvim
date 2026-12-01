@@ -27,7 +27,7 @@ function M.format(buf)
 
   -- 優先使用外部工具來格式化, 其次才考量lsp
   if names and #names > 0 then
-    external.format(buf, names[1], opts.format_timeout_ms)
+    external.format(buf, names, opts.format_timeout_ms)
   elseif opts.lsp_fallback then
     lsp.format(buf)
   end

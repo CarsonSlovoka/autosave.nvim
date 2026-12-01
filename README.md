@@ -52,7 +52,7 @@ require("autosave").setup({
 - `save_delay_ms` 最小值為 0 且設為 0 時不額外等待仍透過計時器排入主事件迴圈
 - `format_timeout_ms` 最小值為 1
 - `formatters_by_ft` 的索引必須為非空的 filetype 字串且值必須為 Formatter 名稱清單
-- 目前每個 filetype 最多指定一個外部 Formatter 且僅內建 jq
+- 每個 filetype 可指定一個或多個內建 Formatter 並依清單順序串接執行
 - 未指定外部 Formatter 或指定空清單時依 `lsp_fallback` 決定是否執行 LSP
 - 傳入未知選項或無效數值時直接回報錯誤
 - 設定驗證失敗時保留原有設定及排程
@@ -167,7 +167,7 @@ autosave.nvim/
 - `save.lua` 負責儲存條件檢查及延遲儲存排程並管理各 buffer 的計時器
 - `format/init.lua` 負責格式化條件檢查及選擇格式化方式
 - `format/lsp.lua` 負責原有的 LSP 格式化
-- `format/external.lua` 負責同步執行外部 Formatter 及檢查程序結果
+- `format/external.lua` 負責依序執行外部 Formatter 及檢查各程序結果
 - `format/definitions.lua` 負責內建外部 Formatter 的執行指令定義
 - `format/diff.lua` 負責將格式化結果轉換為 UTF-8 TextEdit
 - `log.lua` 負責帶有時間戳的通知訊息
@@ -215,20 +215,23 @@ autosave.nvim/
 
 ## 外部 Formatter
 
-目前僅內建 jq 且預設不啟用任何外部 Formatter
+目前內建 jq 與 isort 及 black 且預設不啟用任何外部 Formatter
 
-請自行安裝 jq 並確認 Neovim 可以從 PATH 找到執行檔
+請自行安裝所需的外部工具並確認 Neovim 可以從 PATH 找到執行檔
 
 ```vim
 :echo executable('jq')
+:echo executable('isort')
+:echo executable('black')
 :set filetype?
 ```
 
-使用以下設定讓 JSON 檔案由 jq 格式化
+使用以下設定讓 Python 檔案依序使用 isort 與 black 並讓 JSON 檔案使用 jq
 
 ```lua
 require("autosave").setup({
   formatters_by_ft = {
+    python = { "isort", "black" },
     json = { "jq" },
   },
   lsp_fallback = true,
@@ -236,7 +239,7 @@ require("autosave").setup({
 })
 ```
 
-- `json` 是 Neovim 的 filetype 而不是副檔名
+- `python` 與 `json` 是 Neovim 的 filetype 而不是副檔名
 - jq 使用 `jq --monochrome-output --indent 2 .` 並以 stdin 接收目前 Buffer 內容及 stdout 輸出格式化結果
 - 不經過 shell 執行且不直接寫入原始檔案
 - 指定外部 Formatter 時不再執行 LSP 即使外部工具失敗也不改用 LSP
@@ -244,12 +247,34 @@ require("autosave").setup({
 - 設定 `lsp_fallback = false` 時只對明確指定的 filetype 使用外部 Formatter
 - 自動儲存與手動 `:w` 共用相同格式化流程且皆受 `autoformat_enabled` 控制
 - 外部工具逾時或回傳失敗時顯示警告並讓原本的儲存流程繼續
-- 程序成功後才套用 stdout 並檢查 Buffer 是否已在等待期間發生異動
+- 每個工具成功後才將 stdout 傳給下一個工具且檢查 Buffer 是否已在等待期間發生異動
+- 整條串接成功後才將最終結果與原始 Buffer 比對並一次套用 TextEdit
+- 任何工具不存在或執行失敗或逾時或回傳無效輸出時皆放棄整條串接的中間結果並繼續儲存
+- 開始執行前先檢查清單中所有工具是否可執行
+- `format_timeout_ms` 是每個外部程序各自的逾時時間而非整條串接的總時間
 - 空白內容直接跳過格式化且不以空輸出覆寫非空白的 Buffer
 - 不處理 binary 或含 NUL 的 Buffer 內容
 - jq 會解析並重新輸出 JSON 而非單純調整空白且可能改變重複鍵或數字的表示與精度
 - jq 會接受多個 JSON 值形成的輸入串流且不保證輸入是單一 JSON 文件
 - 目前內建 jq 的縮排為兩個空格且尚未提供工具參數設定
+
+### Python Formatter 串接
+
+內建 isort 與 black 均以 stdin 接收文字且以 stdout 回傳結果
+
+| 工具 | 執行指令示意 |
+| --- | --- |
+| isort | `isort --profile black --quiet --stdout --filename <filename> -` |
+| black | `black --quiet --stdin-filename <filename> -` |
+
+- `<filename>` 代表原始 Buffer 的完整檔案路徑且會作為獨立的命令列參數傳入
+- 傳入檔案路徑供工具尋找專案設定及辨識檔案類型而非直接格式化磁碟檔案
+- isort 使用 black profile 以減少兩個工具的格式化規則衝突
+- 可單獨指定 `isort` 或 `black` 或依需求指定清單順序
+- 建議使用 `python = { "isort", "black" }` 先整理 import 再格式化程式碼
+- 若專案使用不同縮排或行長等規則請在工具各自支援的專案設定檔中設定
+- 尚未提供自訂執行檔或命令列參數的設定介面
+- isort 可能重新排序或依專案設定新增與移除 import 並非僅修改空白
 
 ### 文字差異更新
 
@@ -268,7 +293,7 @@ require("autosave").setup({
 - 自動儲存目前使用 `update` 而非 `silent update` 以便除錯
 - 自動儲存指令返回後顯示 `silent update done` 訊息
 - LSP 的 `format done` 僅表示格式化函數已返回而不保證 LSP 請求成功
-- jq 成功執行並通過結果檢查後顯示 `[jq] format done`
+- 所有外部 Formatter 成功執行並通過結果檢查後顯示整條串接的名稱及 `format done` 例如 `[isort -> black] format done` 或 `[jq] format done`
 - 外部 Formatter 失敗時顯示包含工具名稱及原因的警告
 
 ## 開發規範
@@ -401,14 +426,46 @@ require("autosave").setup({
 6. 使用 `:AutoFormatEnable` 後確認 jq 恢復運作
 7. 開啟未指定外部 Formatter 且有 LSP 的檔案確認仍可進行 LSP 格式化
 8. 設定 `lsp_fallback = false` 並確認未指定外部 Formatter 的檔案不會由本插件格式化
-9. 嘗試指定未知 Formatter 或在同一個 filetype 指定兩個 Formatter 確認設定階段回報錯誤
+9. 嘗試指定未知 Formatter 或使用非清單格式確認設定階段回報錯誤
 10. 在格式化前設定 Mark 並記錄 `:marks` 與 `:changes` 及 `:jumps` 以觀察基本位置追蹤效果
+
+### Python 多工具串接
+
+先依照前述設定啟用 isort 與 black 並暫時停用其他插件的存檔前格式化
+
+1. 確認 `:echo executable('isort')` 與 `:echo executable('black')` 皆回傳 1
+2. 開啟 `autosave-test.py` 並輸入下列內容後執行 `:w`
+
+```python
+import sys
+import os
+
+result={"x":1,"y":2}
+```
+
+使用工具的預設格式化規則時預期內容如下
+
+```python
+import os
+import sys
+
+result = {"x": 1, "y": 2}
+```
+
+3. 確認顯示 `[isort -> black] format done` 且檔案內容已同時完成 import 排序與排版
+4. 再次執行 `:w` 確認沒有不必要的文字異動
+5. 修改程式碼後離開 Insert mode 並確認依設定時間自動執行完整串接與儲存
+6. 在測試目錄使用無法解析的 Python 程式碼觸發 black 失敗並確認未套用 isort 的中間結果
+7. 在測試環境讓其中一個工具無法執行並確認原始內容仍被儲存且不改用 LSP
+8. 單獨指定 `python = { "black" }` 或 `python = { "isort" }` 確認只執行指定工具
+9. 使用 `:AutoFormatDisable` 確認兩個外部工具皆不會執行
+10. 確認 jq 與未指定外部工具的 LSP 格式化功能仍可正常運作
 
 ## 目前範圍
 
 - 自動儲存僅由 InsertLeave 事件啟動並在指定的等待時間內沒有文字異動後執行
-- 格式化支援 Neovim 內建 LSP 與單一外部 Formatter jq
-- 尚未支援多工具串接或 isort 與 black 及 xmlstarlet 或自訂 Formatter 及 conform.nvim
+- 格式化支援 Neovim 內建 LSP 與外部 Formatter jq 及 isort 與 black 的多工具串接
+- 尚未支援 xmlstarlet 或自訂 Formatter 及 conform.nvim
 - 不包含其他獨立觸發自動儲存的事件
 - 提供自動儲存等待時間及格式化逾時時間設定
 - 提供兩個獨立全域開關及對應指令與公開 Lua API
