@@ -1,0 +1,5 @@
+- init.lua: 格式化的入口, 判別是不是readonly, modifiable, ...
+- lsp.lua: lsp格式化
+- external.lua: 處理外部格式化過程
+- definitions.lua: 外部格式化工具要對應的參數
+- diff.lua: 為了可以讓外部工具格式化，不需要調整所有，只要改有異動的即可(也能保持標籤)。詳: `vim.lsp.util.apply_text_edits(edits, buf, "utf-8")`

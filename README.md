@@ -2,13 +2,17 @@
 
 啟用自動儲存時離開 Insert mode 後預設等待 2.5 秒沒有文字異動才自動儲存已修改的普通檔案
 
-啟用自動格式化時於寫入檔案前使用 Neovim 內建的 LSP 進行格式化
+啟用自動格式化時於寫入檔案前優先使用已指定的外部 Formatter 並可在未指定時使用 Neovim 內建的 LSP 進行格式化
 
 ## 安裝
 
 需要 Neovim 0.12 或更新版本
 
 不考慮 Neovim 0.12 以前的版本相容性
+
+若從仍包含 `lua/autosave/format.lua` 的舊版本升級請先移除舊專案目錄再解壓縮新版或手動刪除舊的 `format.lua` 以免 Lua 優先載入舊模組
+
+更新後請重新啟動 Neovim 以重新載入所有模組
 
 將專案目錄加入 Neovim 的 runtimepath
 
@@ -28,6 +32,8 @@ require("autosave").setup({
   autoformat_enabled = true,
   save_delay_ms = 2500,
   format_timeout_ms = 3000,
+  formatters_by_ft = {},
+  lsp_fallback = true,
 })
 ```
 
@@ -36,13 +42,18 @@ require("autosave").setup({
 | `autosave_enabled` | boolean | true | 是否啟用自動儲存 |
 | `autoformat_enabled` | boolean | true | 是否啟用存檔前格式化 |
 | `save_delay_ms` | integer | 2500 | 最後一次文字異動後的自動儲存等待時間（毫秒） |
-| `format_timeout_ms` | integer | 3000 | 每次同步 LSP 格式化請求的逾時時間（毫秒） |
+| `format_timeout_ms` | integer | 3000 | 每次同步 LSP 請求或外部程序的逾時時間（毫秒） |
+| `formatters_by_ft` | table<string, string[]> | `{}` | 依 filetype 指定外部 Formatter |
+| `lsp_fallback` | boolean | true | 未指定外部 Formatter 時是否使用 LSP |
 
 - 所有選項皆可省略且省略時使用預設值
-- 兩個開關選項都必須為布林值
+- 開關選項及 `lsp_fallback` 都必須為布林值
 - 兩個時間選項都必須為整數且不得超過 2147483647 毫秒
 - `save_delay_ms` 最小值為 0 且設為 0 時不額外等待仍透過計時器排入主事件迴圈
 - `format_timeout_ms` 最小值為 1
+- `formatters_by_ft` 的索引必須為非空的 filetype 字串且值必須為 Formatter 名稱清單
+- 目前每個 filetype 最多指定一個外部 Formatter 且僅內建 jq
+- 未指定外部 Formatter 或指定空清單時依 `lsp_fallback` 決定是否執行 LSP
 - 傳入未知選項或無效數值時直接回報錯誤
 - 設定驗證失敗時保留原有設定及排程
 - 重複執行 `setup()` 時重新合併預設值與本次傳入的選項並取消原有排程
@@ -123,9 +134,9 @@ vim.keymap.set("n", "<leader>af", "<cmd>AutoFormatToggle<CR>", {
 - 停用自動儲存立即取消所有等待中的排程且不會放棄尚未儲存的修改
 - 重新啟用自動儲存不會立即儲存或恢復舊排程而是等待下一次符合條件的 InsertLeave 事件
 - 停用自動格式化不會取消自動儲存排程
-- 自動儲存與手動儲存都依照 BufWritePre 執行時的格式化開關決定是否進行 LSP 格式化
+- 自動儲存與手動儲存都依照 BufWritePre 執行時的格式化開關決定是否進行格式化
 - 手動執行 `:w` 不受自動儲存開關影響
-- 開關不會中斷已經開始的寫入或 LSP 請求
+- 開關不會中斷已經開始的寫入或格式化請求
 - 開關變更僅在目前 Neovim 執行期間生效且不會寫回設定檔
 - 重新執行 `setup()` 會依照本次設定與預設值重設開關
 - 開關只影響本插件而不會停用其他插件註冊的存檔或格式化事件
@@ -141,15 +152,24 @@ autosave.nvim/
         ├── config.lua
         ├── commands.lua
         ├── save.lua
-        ├── format.lua
-        └── log.lua
+        ├── log.lua
+        └── format/
+            ├── init.lua
+            ├── lsp.lua
+            ├── external.lua
+            ├── definitions.lua
+            └── diff.lua
 ```
 
 - `init.lua` 負責插件進入點及公開 API 與 Autocmd 事件註冊
 - `config.lua` 負責預設值及使用者設定的合併與驗證以及開關狀態
 - `commands.lua` 負責註冊切換功能的指令並呼叫公開 API
 - `save.lua` 負責儲存條件檢查及延遲儲存排程並管理各 buffer 的計時器
-- `format.lua` 負責存檔前的 LSP 格式化
+- `format/init.lua` 負責格式化條件檢查及選擇格式化方式
+- `format/lsp.lua` 負責原有的 LSP 格式化
+- `format/external.lua` 負責同步執行外部 Formatter 及檢查程序結果
+- `format/definitions.lua` 負責內建外部 Formatter 的執行指令定義
+- `format/diff.lua` 負責將格式化結果轉換為 UTF-8 TextEdit
 - `log.lua` 負責帶有時間戳的通知訊息
 - 儲存與格式化透過 BufWritePre 事件銜接而不直接相依
 
@@ -177,11 +197,12 @@ autosave.nvim/
 - 切換至其他 buffer 不會取消原 buffer 的排程
 - 手動執行 `:w` 不受延遲影響且 buffer 成功儲存為未修改狀態後取消原排程
 - Buffer 卸載或重複執行 `setup()` 時取消相關排程並釋放計時器
-- 到期後才執行儲存與 LSP 格式化且不需要在 `InsertLeave` 設定 `nested = true`
+- 到期後才執行儲存與存檔前格式化且不需要在 `InsertLeave` 設定 `nested = true`
 - 計時器到期後需等待 Neovim 主事件迴圈可執行回呼才開始儲存
 
 ## LSP 格式化
 
+- 未指定外部 Formatter 且 `lsp_fallback` 為 true 時使用 LSP
 - 使用 BufWritePre 事件在寫入檔案前執行格式化
 - 啟用自動格式化時自動儲存與手動執行 `:w` 皆會格式化符合條件的 buffer
 - 僅格式化有效且已載入的一般檔案 buffer
@@ -192,13 +213,63 @@ autosave.nvim/
 - 有多個支援格式化的 LSP client 時使用 Neovim 的預設處理方式
 - 不負責安裝或啟動 LSP server
 
+## 外部 Formatter
+
+目前僅內建 jq 且預設不啟用任何外部 Formatter
+
+請自行安裝 jq 並確認 Neovim 可以從 PATH 找到執行檔
+
+```vim
+:echo executable('jq')
+:set filetype?
+```
+
+使用以下設定讓 JSON 檔案由 jq 格式化
+
+```lua
+require("autosave").setup({
+  formatters_by_ft = {
+    json = { "jq" },
+  },
+  lsp_fallback = true,
+  format_timeout_ms = 3000,
+})
+```
+
+- `json` 是 Neovim 的 filetype 而不是副檔名
+- jq 使用 `jq --monochrome-output --indent 2 .` 並以 stdin 接收目前 Buffer 內容及 stdout 輸出格式化結果
+- 不經過 shell 執行且不直接寫入原始檔案
+- 指定外部 Formatter 時不再執行 LSP 即使外部工具失敗也不改用 LSP
+- 未指定外部 Formatter 時依 `lsp_fallback` 決定是否執行 LSP
+- 設定 `lsp_fallback = false` 時只對明確指定的 filetype 使用外部 Formatter
+- 自動儲存與手動 `:w` 共用相同格式化流程且皆受 `autoformat_enabled` 控制
+- 外部工具逾時或回傳失敗時顯示警告並讓原本的儲存流程繼續
+- 程序成功後才套用 stdout 並檢查 Buffer 是否已在等待期間發生異動
+- 空白內容直接跳過格式化且不以空輸出覆寫非空白的 Buffer
+- 不處理 binary 或含 NUL 的 Buffer 內容
+- jq 會解析並重新輸出 JSON 而非單純調整空白且可能改變重複鍵或數字的表示與精度
+- jq 會接受多個 JSON 值形成的輸入串流且不保證輸入是單一 JSON 文件
+- 目前內建 jq 的縮排為兩個空格且尚未提供工具參數設定
+
+### 文字差異更新
+
+- 使用 `vim.text.diff()` 取得行級差異並縮小每個差異區塊的相同前綴與後綴
+- 使用 UTF-8 位元組座標建立 `lsp.TextEdit` 並避免切割多位元組字元
+- 使用 `vim.lsp.util.apply_text_edits()` 套用差異且不需要連接 LSP server
+- 無文字差異時不呼叫文字更新 API
+- 不主動改變 `endofline` 與 `fileformat` 且實際檔尾換行仍依 Neovim 的寫入設定決定
+- 保留 Neovim 內建的基本位置追蹤能力但不保證所有 Mark 與 Changelist 及 Jumplist 位置皆能完整保留
+- 尚未實作語意位置追蹤或額外的編輯器狀態復原機制
+
 ## 通知訊息
 
 - 使用 `vim.notify()` 顯示帶有時間戳的通知
 - LSP 格式化函數返回後顯示 `format done` 訊息及第一個符合條件的 LSP client 名稱
 - 自動儲存目前使用 `update` 而非 `silent update` 以便除錯
 - 自動儲存指令返回後顯示 `silent update done` 訊息
-- `format done` 僅表示格式化函數已返回而不保證 LSP 請求成功
+- LSP 的 `format done` 僅表示格式化函數已返回而不保證 LSP 請求成功
+- jq 成功執行並通過結果檢查後顯示 `[jq] format done`
+- 外部 Formatter 失敗時顯示包含工具名稱及原因的警告
 
 ## 開發規範
 
@@ -210,7 +281,10 @@ autosave.nvim/
 ## 錯誤處理
 
 - 優先檢查 buffer 狀態及自動儲存條件
-- 不使用 `pcall` 捕捉儲存或格式化函數拋出的錯誤
+- 不使用 `pcall` 捕捉整個儲存或格式化流程
+- 僅對 `vim.system()` 的程序啟動呼叫使用 `pcall` 以處理事前檢查無法排除的啟動例外
+- 透過 `vim.fn.executable()` 檢查外部工具是否可執行並依程序結束狀態與標準輸出判斷結果
+- 外部 Formatter 的預期失敗與啟動例外只顯示警告且不套用格式化結果
 - LSP 請求失敗或逾時由 Neovim 內建的 LSP 功能處理
 - Lua 例外與寫入錯誤由 Neovim 直接回報而不強制繼續儲存
 
@@ -278,6 +352,7 @@ autosave.nvim/
 
 ### LSP 格式化
 
+- 未指定外部 Formatter 且 `lsp_fallback` 為 true 時使用 LSP
 測試前請暫時停用其他存檔時格式化的設定以避免重複執行
 
 開啟已連接 LSP 的測試程式碼檔案
@@ -296,11 +371,45 @@ autosave.nvim/
 6. 執行 `:w` 並確認程式碼已格式化且寫入檔案
 7. 開啟沒有連接 LSP 的一般文字檔並確認自動儲存仍然正常
 
+### jq 格式化
+
+先使用前述設定啟用 jq 並暫時停用其他插件的存檔前格式化
+
+1. 開啟 `autosave-test.json` 並輸入下列 JSON 後執行 `:w`
+
+```json
+{"name":"測試","items":[1,2,3]}
+```
+
+預期內容如下
+
+```json
+{
+  "name": "測試",
+  "items": [
+    1,
+    2,
+    3
+  ]
+}
+```
+
+2. 再次執行 `:w` 並確認內容不變且未額外產生文字異動
+3. 修改 JSON 後離開 Insert mode 並確認依設定的等待時間自動格式化及儲存
+4. 輸入無效 JSON 並執行 `:w` 確認警告及原始內容仍被寫入
+5. 使用 `:AutoFormatDisable` 後執行 `:w` 確認不再格式化
+6. 使用 `:AutoFormatEnable` 後確認 jq 恢復運作
+7. 開啟未指定外部 Formatter 且有 LSP 的檔案確認仍可進行 LSP 格式化
+8. 設定 `lsp_fallback = false` 並確認未指定外部 Formatter 的檔案不會由本插件格式化
+9. 嘗試指定未知 Formatter 或在同一個 filetype 指定兩個 Formatter 確認設定階段回報錯誤
+10. 在格式化前設定 Mark 並記錄 `:marks` 與 `:changes` 及 `:jumps` 以觀察基本位置追蹤效果
+
 ## 目前範圍
 
 - 自動儲存僅由 InsertLeave 事件啟動並在指定的等待時間內沒有文字異動後執行
-- 格式化僅使用 Neovim 內建的 LSP 功能
-- 不包含外部格式化工具或其他獨立觸發自動儲存的事件
-- 提供自動儲存等待時間及 LSP 格式化逾時時間設定
+- 格式化支援 Neovim 內建 LSP 與單一外部 Formatter jq
+- 尚未支援多工具串接或 isort 與 black 及 xmlstarlet 或自訂 Formatter 及 conform.nvim
+- 不包含其他獨立觸發自動儲存的事件
+- 提供自動儲存等待時間及格式化逾時時間設定
 - 提供兩個獨立全域開關及對應指令與公開 Lua API
-- 不包含 Mark 保護功能
+- 使用 Diff 與 Neovim 內建 TextEdit 機制提供基本位置追蹤但尚未實作完整 Mark 保護功能

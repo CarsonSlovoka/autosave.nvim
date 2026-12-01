@@ -1,16 +1,22 @@
+local definitions = require("autosave.format.definitions")
+
 local M = {}
 
 ---@class autosave.Options
 ---@field autosave_enabled? boolean 是否啟用自動儲存
 ---@field autoformat_enabled? boolean 是否啟用存檔前格式化
 ---@field save_delay_ms? integer 自動儲存等待時間（毫秒）
----@field format_timeout_ms? integer LSP 格式化請求逾時時間（毫秒）
+---@field format_timeout_ms? integer 每次格式化請求或外部程序逾時時間（毫秒）
+---@field formatters_by_ft? table<string, string[]> 依 filetype 指定外部 Formatter
+---@field lsp_fallback? boolean 未指定外部 Formatter 時是否使用 LSP
 
 ---@class autosave.Config
 ---@field autosave_enabled boolean 是否啟用自動儲存
 ---@field autoformat_enabled boolean 是否啟用存檔前格式化
 ---@field save_delay_ms integer 自動儲存等待時間（毫秒）
----@field format_timeout_ms integer LSP 格式化請求逾時時間（毫秒）
+---@field format_timeout_ms integer 每次格式化請求或外部程序逾時時間（毫秒）
+---@field formatters_by_ft table<string, string[]> 依 filetype 指定外部 Formatter
+---@field lsp_fallback boolean 未指定外部 Formatter 時是否使用 LSP
 
 ---@type autosave.Config
 local defaults = {
@@ -18,6 +24,8 @@ local defaults = {
   autoformat_enabled = true,
   save_delay_ms = 2500,
   format_timeout_ms = 3000,
+  formatters_by_ft = {},
+  lsp_fallback = true,
 }
 
 ---@type autosave.Config
@@ -41,6 +49,25 @@ local function validate_boolean(name, value)
   assert(type(value) == "boolean", string.format("autosave: %s must be a boolean", name))
 end
 
+--- 驗證 filetype 與外部 Formatter 的對應設定
+---@param value table<string, string[]> 使用者指定的外部 Formatter
+local function validate_formatters(value)
+  assert(type(value) == "table", "autosave.setup: formatters_by_ft must be a table")
+
+  for ft, names in pairs(value) do
+    assert(type(ft) == "string" and ft ~= "", "autosave.setup: filetype must be a non-empty string")
+    assert(type(names) == "table" and vim.islist(names), "autosave.setup: formatter list must be a list: " .. ft)
+    assert(#names <= 1, "autosave.setup: only one external formatter per filetype is supported: " .. ft)
+
+    for _, name in ipairs(names) do
+      assert(
+        type(name) == "string" and definitions.get(name) ~= nil,
+        "autosave.setup: unknown formatter " .. tostring(name)
+      )
+    end
+  end
+end
+
 --- 合併使用者設定與預設值並在驗證成功後套用
 ---@param opts? autosave.Options 使用者設定
 function M.setup(opts)
@@ -61,6 +88,10 @@ function M.setup(opts)
   validate_boolean("autoformat_enabled", resolved.autoformat_enabled)
   validate_ms("save_delay_ms", resolved.save_delay_ms, 0)
   validate_ms("format_timeout_ms", resolved.format_timeout_ms, 1)
+
+  validate_boolean("lsp_fallback", resolved.lsp_fallback)
+  validate_formatters(resolved.formatters_by_ft)
+  resolved.formatters_by_ft = vim.deepcopy(resolved.formatters_by_ft)
 
   current = resolved
 end
